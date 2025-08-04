@@ -1,0 +1,143 @@
+// Updated auth.controller.js for client registration
+// Copy and paste these functions into your backend code
+
+/**
+ * Register a new user or client
+ * This handles both user and client registration with proper client code validation
+ */
+exports.register = async (req, res) => {
+    try {
+        const { name, email, password, role, phone, clientCode, clientBusinessName, themeColor } = req.body;
+
+        // Check if email or phone is already in use
+        const existingUser = await User.findOne({ $or: [{ email }, { phone }] });
+        if (existingUser) {
+            return res.json({ 
+                status: false, 
+                data: null, 
+                message: 'User with this email or phone already exists' 
+            });
+        }
+
+        // For user registration, validate the client code exists
+        if (role === 'user' && clientCode) {
+            const clientExists = await User.findOne({ 
+                clientCode: clientCode,
+                role: 'client'
+            });
+            
+            if (!clientExists) {
+                return res.json({ 
+                    status: false, 
+                    data: null, 
+                    message: 'The client code you entered does not exist. Please check with the business owner.' 
+                });
+            }
+        }
+
+        // For client registration, ensure clientCode is unique if provided
+        if (role === 'client' && clientCode) {
+            const codeExists = await User.findOne({ clientCode });
+            
+            if (codeExists) {
+                return res.json({ 
+                    status: false, 
+                    data: null, 
+                    message: 'This client code is already in use. Please try a different one.' 
+                });
+            }
+        }
+
+        // Handle logo file if uploaded
+        const logoUrl = req.file ? req.file.filename : null;
+
+        // Auto-generate client code if role is client and no clientCode provided
+        let finalClientCode = clientCode;
+        if (role === 'client' && !clientCode) {
+            // Generate a unique code with prefix and random string
+            finalClientCode = 'BIZ-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+            
+            // Ensure generated code is unique
+            let codeExists = true;
+            let attempts = 0;
+            
+            while (codeExists && attempts < 5) {
+                attempts++;
+                const existingCode = await User.findOne({ clientCode: finalClientCode });
+                if (!existingCode) {
+                    codeExists = false;
+                } else {
+                    finalClientCode = 'BIZ-' + Math.random().toString(36).substring(2, 8).toUpperCase();
+                }
+            }
+        }
+
+        // Create the user with the validated or generated client code
+        const user = new User({
+            name,
+            email,
+            phone,
+            password,
+            role,
+            clientCode: finalClientCode,
+            clientBusinessName,
+            themeColor,
+            logoUrl,
+        });
+
+        await user.save();
+        
+        // Generate JWT token
+        const token = generateToken({ id: user._id, role: user.role });
+        
+        res.json({ 
+            status: true, 
+            message: 'User registered successfully', 
+            data: user, 
+            token: token 
+        });
+    } catch (err) {
+        res.json({ status: false, data: null, message: err.message });
+    }
+};
+
+// Add this helper function if not already present
+exports.checkClientCode = async (req, res) => {
+    try {
+        const { clientCode } = req.params;
+        
+        if (!clientCode || clientCode.length < 3) {
+            return res.json({
+                status: false,
+                data: null,
+                message: 'Client code must be at least 3 characters long'
+            });
+        }
+        
+        const client = await User.findOne({ 
+            clientCode: clientCode,
+            role: 'client'
+        });
+        
+        if (client) {
+            return res.json({
+                status: true,
+                data: {
+                    clientBusinessName: client.clientBusinessName,
+                    exists: true
+                },
+                message: 'Client code is valid'
+            });
+        } else {
+            return res.json({
+                status: false,
+                data: {
+                    exists: false
+                },
+                message: 'Client code not found'
+            });
+        }
+    } catch (err) {
+        res.json({ status: false, data: null, message: err.message });
+    }
+}; 
